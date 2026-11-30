@@ -22,6 +22,7 @@ jobs:
   test-release:
     if: ${{ github.event_name != 'pull_request' && !inputs.dry_run }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -38,7 +39,7 @@ jobs:
         id: version
         run: |
           VERSION=$(python -c "import json, urllib.request; print(json.load(urllib.request.urlopen('https://pypi.org/pypi/nionswift/json'))['info']['version'])")
-          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "not a release version" >&2; exit 1; }
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release version" >&2; exit 1; }
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Build with the candidate range (this job's checkout only, for the test)
         id: widen
@@ -77,6 +78,7 @@ jobs:
   test-master:
     if: ${{ github.event_name != 'pull_request' && !inputs.dry_run }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -99,7 +101,7 @@ jobs:
       - name: Build with the candidate range, so the version check does not fail the canary by construction
         run: |
           VERSION=$(python -c "import importlib.metadata as m; print(m.version('nionswift'))")
-          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "master's version string is not a release version" >&2; exit 1; }
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "master's version string is not a release version" >&2; exit 1; }
           python tools/widen_bound.py "$VERSION" || [ "$?" = 2 ]
           python -m build --wheel
           python -m pip install --no-deps dist/*.whl
@@ -117,6 +119,7 @@ jobs:
     needs: [test-release, test-master]
     if: ${{ always() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
       pull-requests: write
@@ -127,7 +130,6 @@ jobs:
       REPO: ${{ github.repository }}
       RUN_ID: ${{ github.run_id }}
       ASSIGNEE: ${{ vars.COMPAT_ASSIGNEE }}
-      DRY_RUN: ${{ inputs.dry_run }}
       RELEASE_RESULT: ${{ needs.test-release.result }}
       MASTER_RESULT: ${{ needs.test-master.result }}
       VERSION: ${{ needs.test-release.outputs.version }}
@@ -162,7 +164,8 @@ jobs:
       - name: Widening pull request for a release that passed past the range
         if: ${{ !inputs.dry_run && env.RELEASE_RESULT == 'success' && env.OUTCOME == 'changed' }}
         run: |
-          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "not a release version" >&2; exit 1; }
+          set -o pipefail
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release version" >&2; exit 1; }
           BRANCH="compat/nionswift-${VERSION%.*}"
           if [ -n "$(gh pr list --head "$BRANCH" --state all --json number --jq '.[0].number')" ]; then
             echo "A pull request for $BRANCH exists (open or closed); not reopening"
@@ -175,7 +178,7 @@ jobs:
           git switch -c "$BRANCH"
           git add pyproject.toml CHANGES.rst
           git commit -m "Support nionswift ${VERSION%.*}"
-          git push origin "$BRANCH"
+          git push --force origin "$BRANCH"
           {
             echo "compat.yml passed against nionswift $VERSION: mypy, the tests and the rename tripwire."
             echo
@@ -203,10 +206,11 @@ jobs:
                 echo "Run: https://github.com/$REPO/actions/runs/$RUN_ID"
                 [ -z "$extra" ] || printf '\n%s\n' "$extra"
                 echo
-                echo "First lines of the failed log (control characters removed, capped):"
+                echo "Tail of the failed log (control characters removed, backticks replaced so that the fence stays closed, capped):"
                 echo '```'
-                gh run view "$RUN_ID" --repo "$REPO" --log-failed 2> /dev/null | tr -d '\000-\010\013-\037\177' | grep -m1 -o 'Project lock plug-in inactive: .*' || true
-                gh run view "$RUN_ID" --repo "$REPO" --log-failed 2> /dev/null | tr -d '\000-\010\013-\037\177' | tail -c 6000 || true
+                log=$(gh run view "$RUN_ID" --repo "$REPO" --log-failed 2> /dev/null | tr -d '\000-\010\013-\037\177' | tr '`' "'" || true)
+                printf '%s\n' "$log" | grep -m1 -o 'Project lock plug-in inactive: .*' || true
+                printf '%s\n' "$log" | tail -c 6000
                 echo '```'
               } > issue.md
               if [ -n "$number" ]; then
@@ -226,6 +230,7 @@ jobs:
   cleanup-dry-run:
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'compat/dry-run' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write
     steps:

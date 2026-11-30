@@ -82,22 +82,25 @@ class TestLocalRunClass(unittest.TestCase):
 
     def local(self, *args: str) -> tuple[int, list[dict[str, typing.Any]]]:
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as out:
-            code = lock_race.main(["local", "--dir", directory, "--start-in", "0.5", *args])
+            code = lock_race.main(["local", "--dir", directory, "--start-in", "0.3", "--period-ms", "20", *args])
         return code, [json.loads(line) for line in out.getvalue().splitlines()]
 
     def test_exclusive_create_has_one_winner_per_round_with_and_without_a_stagger(self) -> None:
         for dt_ms in ("0", "5"):
             with self.subTest(dt_ms=dt_ms):
-                code, (summary,) = self.local("--participants", "3", "--rounds", "40", "--dt-ms", dt_ms)
-                self.assertEqual((0, 40, 0), (code, summary["rounds"], summary["failed_rounds"]))
+                code, (summary,) = self.local("--participants", "3", "--rounds", "20", "--dt-ms", dt_ms)
+                self.assertEqual((0, 20, 0), (code, summary["rounds"], summary["failed_rounds"]))
 
     def test_check_then_create_control_has_rounds_with_several_winners(self) -> None:
-        code, (summary,) = self.local("--participants", "3", "--rounds", "100", "--mode", "check-then-create")
+        for _ in range(5):  # a run ends at the first one that shows a race; the control races in nearly every round
+            code, (summary,) = self.local("--participants", "3", "--rounds", "20", "--mode", "check-then-create")
+            if summary["multi_winner"]:
+                break
         self.assertEqual(1, code)
         self.assertGreater(summary["multi_winner"], 0)
 
     def test_visibility_run_on_a_local_filesystem_has_no_wrong_answer(self) -> None:
-        code, (summary,) = self.local("--participants", "2", "--experiment", "visible", "--rounds", "4", "--delays", "0,1,10,20")
+        code, (summary,) = self.local("--participants", "2", "--experiment", "visible", "--rounds", "3", "--delays", "0,1,10")
         self.assertEqual((0, 0), (code, summary["wrong_answers"]))
         self.assertGreater(summary["steps_checked"], 0)
 

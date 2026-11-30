@@ -7,7 +7,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_dispatch:
   workflow_call:
     inputs:
       upload:
@@ -22,6 +21,7 @@ jobs:
   test:
     name: test (${{ matrix.os }}, python ${{ matrix.python }}, nionswift ${{ matrix.nionswift }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -66,7 +66,8 @@ jobs:
         # pytest, not python -m pytest, and --pyargs: the working directory stays off sys.path, so the installed package
         # is the one imported
         run: pytest -c pyproject.toml --pyargs idrobolab_project_lock
-      - name: pytest, tools
+      - name: pytest, tools (the race tests run on one cell, so that they do not compete with each other for a runner)
+        if: ${{ matrix.designated }}
         run: pytest tools
       - uses: actions/upload-artifact@v7
         if: ${{ inputs.upload && matrix.designated }}
@@ -79,6 +80,7 @@ jobs:
     if: always()
     needs: [test]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Every cell succeeded
         env:
