@@ -93,6 +93,7 @@ class TestLockHolderClass(unittest.TestCase):
         self.assertEqual("x" * 64, ProjectLock.clean("x" * 100))
         self.assertEqual("x" * 100, ProjectLock.clean("x" * 100, None))
         self.assertEqual("3", ProjectLock.clean(3))
+        self.assertEqual("a<b&c", ProjectLock.clean("a<b&c\n\x1b", markup=True))
 
 
 class TestReadHolderClass(unittest.TestCase):

@@ -194,8 +194,9 @@ class InactiveNotice:
     def __menu_handler(self, document_controller: typing.Any) -> None:
         application = self.__application
         self.__release_handler()
-        # the first line is fixed text, as in the lock dialogs: a label in auto-text mode judges rich text from it alone
-        message = "\n".join([_("Project lock plug-in inactive.") + "\n", ProjectLock.clean(self.__failure, None),
+        # the first line is fixed text, as in the lock dialogs: a label in auto-text mode judges rich text from it alone, so
+        # the failure on a later line keeps `<` and `&` (a version range reads "<16.19")
+        message = "\n".join([_("Project lock plug-in inactive.") + "\n", ProjectLock.clean(self.__failure, None, markup=True),
                              _("A project that another instance has open is not detected. Details are in the log.")])
         application.show_ok_dialog(_("Project Lock Plug-in Inactive"), message)
 

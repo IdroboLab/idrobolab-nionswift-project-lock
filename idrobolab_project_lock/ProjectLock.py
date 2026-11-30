@@ -54,9 +54,9 @@ def get_lock_path(project_path: pathlib.Path) -> pathlib.Path:
     return project_path.with_name(project_path.name + LOCK_SUFFIX)
 
 
-def clean(value: object, limit: int | None = MAX_FIELD_CHARS) -> str:
-    """Make text fit for a dialog: no control characters, newlines, `<` or `&`, and at most `limit` characters (no limit for None)."""
-    return "".join(c for c in str(value) if c.isprintable() and c not in "<&")[:limit]
+def clean(value: object, limit: int | None = MAX_FIELD_CHARS, markup: bool = False) -> str:
+    """Make text fit for a dialog: no control characters or newlines, no `<` or `&` unless markup, and at most `limit` characters (no limit for None)."""
+    return "".join(c for c in str(value) if c.isprintable() and (markup or c not in "<&"))[:limit]
 
 
 def is_digits(value: object) -> bool:
