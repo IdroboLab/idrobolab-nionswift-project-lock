@@ -1,7 +1,6 @@
 # standard libraries
 import datetime
 import errno
-import getpass
 import json
 import logging
 import os
@@ -21,7 +20,7 @@ from idrobolab_project_lock import ProjectLock
 NOW = datetime.datetime.now(datetime.timezone.utc)
 FOREIGN = {"user": "other", "host": "elsewhere", "pid": 1, "time": "2026-01-02T03:04:05+00:00", "lease_until": None}
 SLURM_LOCK = {**FOREIGN, "slurm_job_id": "123", "slurm_cluster": "perlmutter"}
-OWN_SLURM_LOCK = {**SLURM_LOCK, "user": getpass.getuser()}
+OWN_SLURM_LOCK = {**SLURM_LOCK, "user": "me"}  # tests of a purged job name "me" as the user who opens the project
 
 
 def holder_of(contents: typing.Mapping[str, typing.Any]) -> ProjectLock.LockHolder:
@@ -148,6 +147,14 @@ class TestReadHolderClass(unittest.TestCase):
         self.lock_path.write_text(json.dumps(FOREIGN), "utf-8")
         with unittest.mock.patch("os.fstat", side_effect=OSError(errno.EIO, "io")):
             self.assertEqual(ProjectLock.LockHolder(b""), ProjectLock.read_holder(self.lock_path))
+
+    @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "needs /proc/self/fd")
+    def test_lock_that_is_a_directory_is_an_unknown_holder_and_leaks_no_file_descriptor(self) -> None:
+        self.lock_path.mkdir()
+        before = len(os.listdir("/proc/self/fd"))
+        for _ in range(50):
+            self.assertEqual(ProjectLock.LockHolder(b""), ProjectLock.read_holder(self.lock_path))
+        self.assertEqual(before, len(os.listdir("/proc/self/fd")))
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "no named pipes")
     def test_lock_that_is_a_named_pipe_is_an_unknown_holder_and_does_not_block(self) -> None:
@@ -451,6 +458,9 @@ class TestCheckHolderClass(SlurmTestCase):
     def setUp(self) -> None:
         super().setUp()
         os.environ["SLURM_CLUSTER_NAME"] = "perlmutter"
+        getuser = unittest.mock.patch("getpass.getuser", return_value="me")
+        getuser.start()
+        self.addCleanup(getuser.stop)
 
     def check(self, contents: typing.Mapping[str, typing.Any], *results: typing.Any) -> tuple[ProjectLock.LockStatus, unittest.mock.Mock]:
         with unittest.mock.patch("subprocess.run", squeue_returning(*results)) as run:
@@ -486,6 +496,11 @@ class TestCheckHolderClass(SlurmTestCase):
                 self.assertEqual(ProjectLock.LockStatus(False), self.check(contents, invalid)[0])
         old = iso(-datetime.timedelta(hours=1))
         self.assertEqual(ProjectLock.LockStatus(True, "lease"), self.check({**SLURM_LOCK, "lease_until": old}, invalid)[0])
+
+    def test_lock_without_a_user_is_not_purged_when_this_user_cannot_be_named_either(self) -> None:
+        contents = {k: v for k, v in OWN_SLURM_LOCK.items() if k != "user"}
+        with unittest.mock.patch("getpass.getuser", side_effect=KeyError("getpwuid(): uid not found")):
+            self.assertEqual(ProjectLock.LockStatus(False), self.check(contents, done("", 1, "Invalid job id specified"))[0])
 
     def test_job_of_a_user_that_cannot_be_named_is_not_purged(self) -> None:
         with unittest.mock.patch("getpass.getuser", side_effect=KeyError("getpwuid(): uid not found")):

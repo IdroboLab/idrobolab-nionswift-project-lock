@@ -99,10 +99,21 @@ class TestExtensionClass(unittest.TestCase):
         application.show_ok_dialog.assert_called_once()
         title, message = application.show_ok_dialog.call_args.args
         self.assertEqual("Project Lock Plug-in Inactive", title)
-        self.assertTrue(message.startswith("Project lock plug-in inactive: nionswift 99.0.0 is outside the range.\n"))
+        self.assertEqual(["Project lock plug-in inactive.", "", "nionswift 99.0.0 is outside the range"], message.split("\n")[:3])
         self.assertEqual(list(), application.handlers)
         extension.close()  # the handler has unregistered itself
         extension.close()
+
+    def test_notice_cleans_the_failure_and_keeps_the_first_line_fixed(self) -> None:
+        application = FakeApplication()
+        application.windows.append(object())
+        with unittest.mock.patch.object(Patches, "check_compatibility", return_value="<b>target</b> & more\x1b[2J is missing"), self.assertLogs("loader", logging.ERROR):
+            extension = ProjectLockExtension(None)
+        self.addCleanup(extension.close)
+        Registry.register_component(application, {"application"})
+        self.addCleanup(Registry.unregister_component, application)
+        lines = application.show_ok_dialog.call_args.args[1].split("\n")
+        self.assertEqual(["Project lock plug-in inactive.", "", "b>target/b>  more[2J is missing"], lines[:3])
 
     def test_notice_shows_at_once_for_a_window_that_is_already_open(self) -> None:
         application = FakeApplication()

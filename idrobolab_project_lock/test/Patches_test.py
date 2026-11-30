@@ -594,10 +594,8 @@ class TestGuardClass(unittest.TestCase):
                 self.assertEqual([f"ERROR:loader:Project lock plug-in inactive: {failure}"], logs.output)
                 self.assertNothingInstalled(originals)
 
-    def test_swift_without_the_path_of_a_project_reference_installs_nothing(self) -> None:
-        with unittest.mock.patch.object(Profile.ProjectReference, "path"):
-            del Profile.ProjectReference.path
-            self.assertIn("nion.swift.model.Profile.ProjectReference.path is missing", Patches.check_compatibility() or "")
+    def test_the_path_of_a_project_reference_is_required_because_the_dialogs_show_it(self) -> None:
+        self.assertIn(("nion.swift.model.Profile", "ProjectReference.path", ()), Patches.REQUIRED)
 
     def test_changed_target_that_lost_a_parameter_the_wrapper_reads_installs_nothing(self) -> None:
         originals = self.originals()

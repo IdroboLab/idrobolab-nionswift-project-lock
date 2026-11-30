@@ -123,10 +123,14 @@ def _read_bytes(lock_path: pathlib.Path) -> bytes | None:
     except OSError:
         return b""
     try:
-        with os.fdopen(fd, "rb") as f:
-            return f.read(MAX_LOCK_BYTES + 1) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return b""
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            return f.read(MAX_LOCK_BYTES + 1)
     except OSError:
         return b""
+    finally:
+        os.close(fd)
 
 
 def read_holder(lock_path: pathlib.Path) -> LockHolder | None:
@@ -312,7 +316,7 @@ def _ask_slurm(holder: LockHolder) -> LockStatus | None:
         return None
     if done.returncode != 0:
         # Slurm forgets a finished job after MinJobAge. PrivateData can hide the live job of another user in the same way.
-        return LockStatus(True, "purged") if "Invalid job id specified" in done.stderr and holder.user == _get_user() else None
+        return LockStatus(True, "purged") if "Invalid job id specified" in done.stderr and holder.user is not None and holder.user == _get_user() else None
     states = [line.strip() for line in done.stdout.splitlines() if line.strip()]
     if done.stderr.strip() or not states or not all(_STATE_PATTERN.fullmatch(state) for state in states):
         return None
