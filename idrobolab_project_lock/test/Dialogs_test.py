@@ -91,7 +91,7 @@ class TestMessageClass(DialogTestCase):
         self.assertEqual("", lines[1])
         self.assertEqual("Lock held by other@elsewhere (pid 1) since 2026-01-02T03:04:05+00:00.", lines[2])
         self.assertEqual("Choose Open Anyway only if that instance is no longer running.", lines[3])
-        self.assertEqual(["/projects/P.nsproj", "(IdroboLab project-lock plug-in)"], lines[4:])
+        self.assertEqual([str(self.reference.path), "(IdroboLab project-lock plug-in)"], lines[4:])
 
     def test_first_line_is_the_same_whatever_the_lock_says(self) -> None:
         for contents in (FOREIGN, SLURM_LOCK, {"user": "<b>x</b>", "host": "&amp;", "time": "<h1>"}, b"<html>", b""):
@@ -147,7 +147,7 @@ class TestMessageClass(DialogTestCase):
         self.assertIn("Slurm job 123, Slurm reports TIMEOUT", lines)
         self.assertIn("Its Slurm job 123 is no longer running (TIMEOUT).", lines)
         self.assertIn("Choose Open to take over the lock.", lines)
-        self.assertEqual(["/projects/P.nsproj", "(IdroboLab project-lock plug-in)"], lines[-2:])
+        self.assertEqual([str(self.reference.path), "(IdroboLab project-lock plug-in)"], lines[-2:])
         self.assertNotIn("squeue", message)
         with unittest.mock.patch("getpass.getuser", return_value="me"):
             purged = self.message(ProjectLock_test.OWN_SLURM_LOCK, ProjectLock_test.done("", 1, "slurm_load_jobs error: Invalid job id specified"))
