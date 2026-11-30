@@ -41,7 +41,8 @@ Uninstall with `uv pip uninstall -p <venv> idrobolab-nionswift-project-lock`.
 
 - Opening a project (`X.nsproj`) creates `X.nsproj.lock` beside it, with `O_CREAT | O_EXCL`; closing the project
   removes it, unless another instance has replaced it. The file is one JSON object: `user`, `host`, `pid`, `time`
-  and `lease_until`, and inside a Slurm job `slurm_job_id` and `slurm_cluster`. Nothing is locked with `flock`.
+  and `lease_until`, and inside a Slurm job `slurm_job_id` and, when set,
+  `slurm_cluster`. Nothing is locked with `flock`.
 - Opening a project that has a lock file shows **Project In Use**: who holds it, and, on a cluster, the `squeue`
   command that tells whether that session still runs. **Cancel** leads to Choose Project and leaves the lock.
   **Open Anyway** asks once more, then takes the lock over.
