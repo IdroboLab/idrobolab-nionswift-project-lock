@@ -1,0 +1,236 @@
+name: compat
+
+# Weekly check against the newest nionswift release (test-release) and against nionswift master (test-master, an early
+# warning). A passing release past the declared range gets a pull request that widens the range; a failure gets an
+# issue. Nothing a tested nionswift contains is applied: only its version string, validated, passes to later jobs.
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Skip both test jobs and open a throwaway pull request that changes a non-release file
+        type: boolean
+        default: false
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  test-release:
+    if: ${{ github.event_name != 'pull_request' && !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      outcome: ${{ steps.widen.outputs.outcome }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: The newest nionswift release on PyPI
+        id: version
+        run: |
+          VERSION=$(python -c "import json, urllib.request; print(json.load(urllib.request.urlopen('https://pypi.org/pypi/nionswift/json'))['info']['version'])")
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "not a release version" >&2; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Build with the candidate range (this job's checkout only, for the test)
+        id: widen
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set +e
+          OUTCOME=$(python tools/widen_bound.py "$VERSION")
+          CODE=$?
+          set -e
+          echo "widen_bound: $OUTCOME (exit $CODE)"
+          case "$OUTCOME" in
+            major) echo "outcome=major" >> "$GITHUB_OUTPUT" ;;
+            changed*) echo "outcome=changed" >> "$GITHUB_OUTPUT" ;;
+            unchanged) echo "outcome=unchanged" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+          [ "$CODE" = 0 ] || [ "$OUTCOME" = major ] || exit 1
+          if [ "$OUTCOME" != major ]; then
+            python -m pip install build
+            python -m build --wheel
+          fi
+      - name: Tests against the newest release
+        if: ${{ steps.widen.outputs.outcome != 'major' }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python -m pip install "nionswift==$VERSION" dist/*.whl -r test-requirements.txt
+          python -m mypy
+          pytest -c pyproject.toml --pyargs idrobolab_project_lock
+          pytest tools
+      - name: Rename tripwire
+        if: ${{ steps.widen.outputs.outcome != 'major' }}
+        run: pytest -c pyproject.toml --pyargs idrobolab_project_lock -m tripwire -o addopts="--import-mode=importlib"
+
+  test-master:
+    if: ${{ github.event_name != 'pull_request' && !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tripwire: ${{ steps.tripwire.outcome }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Nion's packages from git master
+        run: |
+          python -m pip install build -r test-requirements.txt \
+            "git+https://github.com/nion-software/nionutils.git" \
+            "git+https://github.com/nion-software/niondata.git" \
+            "git+https://github.com/nion-software/nionui.git" \
+            "git+https://github.com/nion-software/nionswift-io.git" \
+            "git+https://github.com/nion-software/nionswift.git"
+      - name: Build with the candidate range, so the version check does not fail the canary by construction
+        run: |
+          VERSION=$(python -c "import importlib.metadata as m; print(m.version('nionswift'))")
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "master's version string is not a release version" >&2; exit 1; }
+          python tools/widen_bound.py "$VERSION" || [ "$?" = 2 ]
+          python -m build --wheel
+          python -m pip install --no-deps dist/*.whl
+      - name: Tests
+        run: |
+          python -m mypy
+          pytest -c pyproject.toml --pyargs idrobolab_project_lock
+          pytest tools
+      - name: Rename tripwire (reported, not a failure)
+        id: tripwire
+        continue-on-error: true
+        run: pytest -c pyproject.toml --pyargs idrobolab_project_lock -m tripwire -o addopts="--import-mode=importlib"
+
+  report:
+    needs: [test-release, test-master]
+    if: ${{ always() && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+      ASSIGNEE: ${{ vars.COMPAT_ASSIGNEE }}
+      DRY_RUN: ${{ inputs.dry_run }}
+      RELEASE_RESULT: ${{ needs.test-release.result }}
+      MASTER_RESULT: ${{ needs.test-master.result }}
+      VERSION: ${{ needs.test-release.outputs.version }}
+      OUTCOME: ${{ needs.test-release.outputs.outcome }}
+      MASTER_TRIPWIRE: ${{ needs.test-master.outputs.tripwire }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Keep the schedule alive
+        # a scheduled workflow is disabled after 60 days without repository activity; whether this resets the timer is
+        # not verified. The issue below, not the cron mail, is the notification.
+        run: gh workflow enable compat.yml
+      - name: Dry run, a throwaway pull request that changes a non-release file
+        if: ${{ inputs.dry_run }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C compat/dry-run
+          date -u +"dry run %FT%TZ" > .github/compat-dry-run.txt
+          git add .github/compat-dry-run.txt
+          git commit -m "Dry run of compat.yml (throwaway, do not merge)"
+          git push --force origin compat/dry-run
+          if [ -z "$(gh pr list --head compat/dry-run --state open --json number --jq '.[0].number')" ]; then
+            gh pr create --head compat/dry-run --base main --title "Dry run of compat.yml (throwaway, do not merge)" \
+              --body "Opened by the dry-run input of compat.yml to check that GITHUB_TOKEN can create pull requests, that their runs wait for approval and that ci-ok can pass. Close it unmerged; the branch is deleted then."
+          fi
+      - name: Widening pull request for a release that passed past the range
+        if: ${{ !inputs.dry_run && env.RELEASE_RESULT == 'success' && env.OUTCOME == 'changed' }}
+        run: |
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "not a release version" >&2; exit 1; }
+          BRANCH="compat/nionswift-${VERSION%.*}"
+          if [ -n "$(gh pr list --head "$BRANCH" --state all --json number --jq '.[0].number')" ]; then
+            echo "A pull request for $BRANCH exists (open or closed); not reopening"
+            exit 0
+          fi
+          python tools/widen_bound.py "$VERSION" --changelog CHANGES.rst --date "$(date -u +%F)" | tee widen.txt
+          grep -q '^changed' widen.txt || { echo "the bound does not change on main"; exit 0; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add pyproject.toml CHANGES.rst
+          git commit -m "Support nionswift ${VERSION%.*}"
+          git push origin "$BRANCH"
+          {
+            echo "compat.yml passed against nionswift $VERSION: mypy, the tests and the rename tripwire."
+            echo
+            echo "This widens the range to $(grep -o 'nionswift >=[0-9.]*,<[0-9.]*' pyproject.toml) and bumps the patch version."
+            echo
+            echo "**Read the changelog of the tested release before merging**: neither the compatibility guard nor a test can see a project lock that Nion ships."
+            echo "- https://github.com/nion-software/nionswift/releases/tag/$VERSION"
+            echo "- https://github.com/nion-software/nionswift/blob/$VERSION/nion/swift/resources/changes.json"
+            echo
+            echo "The checks of this pull request wait for \"Approve workflows to run\" in the merge box."
+            if [ "$MASTER_RESULT" = failure ]; then echo; echo "test-master failed in the same run; see the open issue."; fi
+            if [ "$MASTER_TRIPWIRE" = failure ]; then echo; echo "test-master: nionswift master has Rename Project and the plug-in has no rename wrapper (reported only)."; fi
+          } > body.md
+          gh pr create --head "$BRANCH" --base main --title "Support nionswift ${VERSION%.*}" --body-file body.md
+      - name: Issues for failures, closed by the next passing run
+        if: ${{ !inputs.dry_run }}
+        run: |
+          sync_issue() {  # key, job result, extra text
+            local key="$1" result="$2" extra="$3" title number
+            title="compat: $key"
+            gh label create compat --color B60205 --description "compat.yml found a problem" --force > /dev/null
+            number=$(gh issue list --label compat --state open --search "\"$title\" in:title" --json number,title --jq "map(select(.title == \"$title\"))[0].number // empty")
+            if [ "$result" = failure ] || [ -n "$extra" ]; then
+              {
+                echo "Run: https://github.com/$REPO/actions/runs/$RUN_ID"
+                [ -z "$extra" ] || printf '\n%s\n' "$extra"
+                echo
+                echo "First lines of the failed log (control characters removed, capped):"
+                echo '```'
+                gh run view "$RUN_ID" --repo "$REPO" --log-failed 2> /dev/null | tr -d '\000-\010\013-\037\177' | grep -m1 -o 'Project lock plug-in inactive: .*' || true
+                gh run view "$RUN_ID" --repo "$REPO" --log-failed 2> /dev/null | tr -d '\000-\010\013-\037\177' | tail -c 6000 || true
+                echo '```'
+              } > issue.md
+              if [ -n "$number" ]; then
+                gh issue edit "$number" --body-file issue.md
+              else
+                gh issue create --title "$title" --label compat --body-file issue.md ${ASSIGNEE:+--assignee "$ASSIGNEE"}
+              fi
+            elif [ "$result" = success ] && [ -n "$number" ]; then
+              gh issue close "$number" --comment "Passing again in run $RUN_ID."
+            fi
+          }
+          release_extra=""
+          if [ "$OUTCOME" = major ]; then release_extra="nionswift $VERSION is a new major series; the range was not widened. Decide whether and how to support it."; fi
+          sync_issue "newest nionswift release" "$RELEASE_RESULT" "$release_extra"
+          sync_issue "nionswift master" "$MASTER_RESULT" ""
+
+  cleanup-dry-run:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'compat/dry-run' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete the throwaway branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh api -X DELETE "repos/$REPO/git/refs/heads/compat/dry-run"
