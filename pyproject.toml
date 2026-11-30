@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "idrobolab-nionswift-project-lock"
+version = "1.0.0.dev0"
+description = "Third-party Nion Swift plug-in that warns before a project that another instance has open is opened a second time."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+authors = [{name = "IdroboLab contributors"}]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+dependencies = [
+    # the lock wraps a private method of Application (__show_project_error_dialog), so each new minor series of
+    # nionswift is tested before it is declared supported. the lower bound is the oldest release tested in CI.
+    "nionswift >=16.18,<16.19",
+    # the version check of the compatibility guard
+    "packaging",
+]
+
+[project.urls]
+Homepage = "https://github.com/IdroboLab/idrobolab-nionswift-project-lock"
+Issues = "https://github.com/IdroboLab/idrobolab-nionswift-project-lock/issues"
+Changelog = "https://github.com/IdroboLab/idrobolab-nionswift-project-lock/blob/main/CHANGES.rst"
+
+[tool.setuptools.packages.find]
+include = ["idrobolab_project_lock", "idrobolab_project_lock.*", "nionswift_plugin.*"]
+
+[tool.setuptools.package-data]
+idrobolab_project_lock = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["idrobolab_project_lock", "tools"]
+python_files = ["*_test.py"]
+addopts = "--import-mode=importlib -m 'not tripwire'"
+pythonpath = ["tools"]
+markers = ["tripwire: fails when the tested nionswift has a feature the plug-in does not guard yet; selected only by compat.yml"]
+
+[tool.mypy]
+strict = true
+ignore_missing_imports = true
+follow_imports = "silent"
+warn_redundant_casts = false
+warn_unused_ignores = false
+explicit_package_bases = true
+files = ["idrobolab_project_lock", "nionswift_plugin", "tools"]

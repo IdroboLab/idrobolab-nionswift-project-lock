@@ -1,0 +1,127 @@
+name: release
+
+# Publishes to PyPI (trusted publishing) and tags, when a push to main changes the version in pyproject.toml.
+# Upload first, tag after: a failed upload leaves no tag, and a failed tag step is repaired by re-running the run.
+
+on:
+  push:
+    branches: [main]
+    paths: [pyproject.toml]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Run check, test and verify; skip publish and tag
+        type: boolean
+        default: false
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - id: check
+        env:
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          python3 -m pip install --quiet packaging
+          VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          skip() { echo "skip=true" >> "$GITHUB_OUTPUT"; echo "Skipping: $1"; exit 0; }
+          python3 -c "import sys; from packaging.version import Version; sys.exit(0 if Version(sys.argv[1]).is_devrelease else 1)" "$VERSION" && skip "$VERSION is a .dev version"
+          [ -z "$(git tag --list "$VERSION")" ] || skip "$VERSION is tagged already"
+          if [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] && git cat-file -e "$BEFORE:pyproject.toml" 2>/dev/null; then
+            OLD=$(git show "$BEFORE:pyproject.toml" | python3 -c "import sys, tomllib; print(tomllib.loads(sys.stdin.read())['project']['version'])")
+            [ "$OLD" != "$VERSION" ] || skip "the version did not change ($VERSION)"
+          fi
+          grep -Eq "^${VERSION//./\\.} \([0-9]{4}-[0-9]{2}-[0-9]{2}\)$" CHANGES.rst || { echo "CHANGES.rst has no entry for $VERSION with a date" >&2; exit 1; }
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: check
+    if: ${{ needs.check.outputs.skip != 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      upload: true
+
+  verify:
+    needs: [check, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: The artifact is what pyproject.toml says
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          python3 -m pip install --quiet twine
+          python3 -m twine check --strict dist/*
+          # exactly the wheel and the sdist of this version
+          [ -f "dist/idrobolab_nionswift_project_lock-$VERSION-py3-none-any.whl" ]
+          [ -f "dist/idrobolab_nionswift_project_lock-$VERSION.tar.gz" ]
+          [ "$(find dist -type f | wc -l)" = 2 ]
+
+  publish:
+    needs: [check, verify]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true
+
+  tag:
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Tag and GitHub Release with the section of CHANGES.rst
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          awk -v v="$VERSION" 'index($0, v " (") == 1 {found = 1; next} found && /^[0-9]+\.[0-9]+\.[0-9]+.* \(/ {exit} found && !/^-+$/ {print}' CHANGES.rst > notes.md
+          [ -s notes.md ]
+          if gh release view "$VERSION" > /dev/null 2>&1; then echo "Release $VERSION exists already"; exit 0; fi
+          gh release create "$VERSION" --title "$VERSION" --notes-file notes.md --target "$GITHUB_SHA"
