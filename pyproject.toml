@@ -32,9 +32,6 @@ Homepage = "https://github.com/IdroboLab/idrobolab-nionswift-project-lock"
 Issues = "https://github.com/IdroboLab/idrobolab-nionswift-project-lock/issues"
 Changelog = "https://github.com/IdroboLab/idrobolab-nionswift-project-lock/blob/main/CHANGES.rst"
 
-[tool.setuptools]
-include-package-data = true
-
 [tool.setuptools.packages.find]
 include = ["idrobolab_project_lock", "idrobolab_project_lock.*", "nionswift_plugin.*"]
 
