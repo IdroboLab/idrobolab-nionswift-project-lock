@@ -439,6 +439,16 @@ class TestProjectLockClass(PatchedSwiftTestCase):
             self.assertIsNone(project_reference.project)
             self.assertFalse(get_lock_path(index_path).exists())
 
+    def test_folder_project_reference_gets_no_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as directory_str, TestContext.MemoryProfileContext() as profile_context:
+            profile = profile_context.create_profile(add_project=False)
+            profile.read_profile()
+            project_reference = profile.add_project_folder(pathlib.Path(directory_str), load=False)
+            self.assertNotIsInstance(project_reference, Profile.IndexProjectReference)
+            with unittest.mock.patch.object(Profile.FolderProjectReference, "make_storage", return_value=None), unittest.mock.patch.object(ProjectLock.ProjectLock, "acquire") as acquire:
+                profile.read_project(project_reference)
+            acquire.assert_not_called()
+
     def test_lock_that_exists_raises_before_anything_is_read(self) -> None:
         with tempfile.TemporaryDirectory() as directory_str, TestContext.MemoryProfileContext() as profile_context:
             profile = profile_context.create_profile(add_project=False)
@@ -546,9 +556,9 @@ class TestGuardClass(unittest.TestCase):
         Patches.uninstall()
         self.assertNothingInstalled(originals)
 
-    def test_guarded_functions_are_the_wrapped_ones(self) -> None:
+    def test_the_wrapped_functions_are_the_three_that_are_documented(self) -> None:
         Patches.install()
-        self.assertEqual(sorted(Patches.GUARDED_FUNCTIONS), sorted(patch.name for patch in Patches._patches))
+        self.assertEqual(["_Application__show_project_error_dialog", "close", "load_project"], sorted(patch.name for patch in Patches._patches))
 
     def test_install_twice_wraps_once_and_uninstall_twice_is_harmless(self) -> None:
         originals = self.originals()
@@ -583,6 +593,11 @@ class TestGuardClass(unittest.TestCase):
                 self.assertIn(f"{entry[0]}.{entry[1]}", failure)
                 self.assertEqual([f"ERROR:loader:Project lock plug-in inactive: {failure}"], logs.output)
                 self.assertNothingInstalled(originals)
+
+    def test_swift_without_the_path_of_a_project_reference_installs_nothing(self) -> None:
+        with unittest.mock.patch.object(Profile.ProjectReference, "path"):
+            del Profile.ProjectReference.path
+            self.assertIn("nion.swift.model.Profile.ProjectReference.path is missing", Patches.check_compatibility() or "")
 
     def test_changed_target_that_lost_a_parameter_the_wrapper_reads_installs_nothing(self) -> None:
         originals = self.originals()

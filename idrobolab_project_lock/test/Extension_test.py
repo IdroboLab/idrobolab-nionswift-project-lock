@@ -99,7 +99,7 @@ class TestExtensionClass(unittest.TestCase):
         application.show_ok_dialog.assert_called_once()
         title, message = application.show_ok_dialog.call_args.args
         self.assertEqual("Project Lock Plug-in Inactive", title)
-        self.assertTrue(message.startswith("Project lock plug-in inactive: nionswift "))
+        self.assertTrue(message.startswith("Project lock plug-in inactive: nionswift 99.0.0 is outside the range.\n"))
         self.assertEqual(list(), application.handlers)
         extension.close()  # the handler has unregistered itself
         extension.close()

@@ -42,6 +42,7 @@ LOCK_ATTRIBUTE = "_idrobolab_project_lock"
 REQUIRED: typing.Sequence[tuple[str, str, tuple[str, ...]]] = (
     ("nion.swift.model.Profile", "ProjectReference.load_project", ()),
     ("nion.swift.model.Profile", "ProjectReference.project", ()),
+    ("nion.swift.model.Profile", "ProjectReference.path", ()),
     ("nion.swift.model.Profile", "IndexProjectReference.project_path", ()),
     ("nion.swift.model.Project", "Project.close", ()),
     ("nion.swift.Application", "Application._Application__show_project_error_dialog", ("completion_fn",)),
@@ -54,11 +55,6 @@ REQUIRED: typing.Sequence[tuple[str, str, tuple[str, ...]]] = (
 )
 
 
-# the functions of Swift that are wrapped. a Swift with a function that should be wrapped as well (Rename Project) is
-# detected by the tripwire in Compat_test.
-GUARDED_FUNCTIONS = ("load_project", "close", "_Application__show_project_error_dialog")
-
-
 @dataclasses.dataclass(frozen=True)
 class _Patch:
     owner: type
@@ -68,13 +64,6 @@ class _Patch:
 
 
 _patches: list[_Patch] = list()
-
-
-def get_nionswift_version() -> str:
-    try:
-        return importlib.metadata.version("nionswift")
-    except importlib.metadata.PackageNotFoundError:
-        return "?"
 
 
 def check_compatibility() -> str | None:
@@ -127,6 +116,7 @@ def install() -> str | None:
 
     original_load_project = Profile.ProjectReference.load_project
     original_close = Project.Project.close
+    # spelled out: the method is private to Application, so its attribute name is mangled
     original_error_dialog: typing.Callable[..., None] = getattr(Application.Application, "_Application__show_project_error_dialog")
 
     def load_project(self: Profile.ProjectReference, *args: typing.Any, **kwargs: typing.Any) -> None:
@@ -185,7 +175,8 @@ class InactiveNotice:
     notice waits for it, then for a window.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, failure: str) -> None:
+        self.__failure = failure
         self.__application: typing.Any = None
         self.__listener: typing.Any = Registry.listen_component_registered_event(self.__component_registered)
 
@@ -203,7 +194,7 @@ class InactiveNotice:
     def __menu_handler(self, document_controller: typing.Any) -> None:
         application = self.__application
         self.__release_handler()
-        message = _("Project lock plug-in inactive: nionswift {version} is not supported by this version of {name}.").format(version=get_nionswift_version(), name=DISTRIBUTION)
+        message = _("Project lock plug-in inactive: {failure}.").format(failure=self.__failure)
         application.show_ok_dialog(_("Project Lock Plug-in Inactive"), message + "\n" + _("A project that another instance has open is not detected. Details are in the log."))
 
     def __release_handler(self) -> None:

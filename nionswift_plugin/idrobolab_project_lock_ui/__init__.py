@@ -16,7 +16,8 @@ class ProjectLockExtension:
     extension_id = "idrobolab.project_lock"
 
     def __init__(self, api_broker: typing.Any) -> None:
-        self.__notice = Patches.InactiveNotice() if Patches.install() else None
+        failure = Patches.install()
+        self.__notice = Patches.InactiveNotice(failure) if failure else None
 
     def close(self) -> None:
         if self.__notice:
