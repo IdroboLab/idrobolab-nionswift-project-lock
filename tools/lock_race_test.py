@@ -4,8 +4,10 @@ import io
 import json
 import pathlib
 import tempfile
+import threading
 import typing
 import unittest
+import unittest.mock
 
 # local libraries
 import lock_race
@@ -77,6 +79,39 @@ class TestAnalyzeClass(unittest.TestCase):
         self.assertEqual((0, 1, 0), (summary["steps_checked"], summary["steps_where_a_failed"], summary["wrong_answers"]))
 
 
+class TestControlClass(unittest.TestCase):
+    """The positive control, with the race forced: both participants check before either one writes."""
+
+    def test_check_then_create_has_two_winners_when_both_check_before_either_writes(self) -> None:
+        barrier = threading.Barrier(2, timeout=10)
+        real_exists = pathlib.Path.exists
+
+        def exists_then_wait(path: pathlib.Path) -> bool:
+            result = real_exists(path)
+            barrier.wait()
+            return result
+
+        with tempfile.TemporaryDirectory() as directory_str:
+            directory = pathlib.Path(directory_str)
+            lock_path = directory / "atomic-0.lock"
+            answers: dict[int, str] = dict()
+
+            def create(i: int) -> None:
+                answers[i] = lock_race.create_check_then_create(lock_path, str(i))
+
+            with unittest.mock.patch.object(pathlib.Path, "exists", exists_then_wait):
+                threads = [threading.Thread(target=create, args=(i,)) for i in range(2)]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+            self.assertEqual({0: "created", 1: "created"}, answers)
+            for i in range(2):
+                (directory / f"results-atomic-{i}.jsonl").write_text(json.dumps(atomic_record(0, i, answers[i])) + "\n")
+            summary = lock_race.analyze_atomic(directory, 2, 5)
+        self.assertEqual((1, 1), (summary["failed_rounds"], summary["multi_winner"]))
+
+
 class TestLocalRunClass(unittest.TestCase):
     """Runs the script as processes on the local filesystem."""
 
@@ -91,13 +126,9 @@ class TestLocalRunClass(unittest.TestCase):
                 code, (summary,) = self.local("--participants", "3", "--rounds", "20", "--dt-ms", dt_ms)
                 self.assertEqual((0, 20, 0), (code, summary["rounds"], summary["failed_rounds"]))
 
-    def test_check_then_create_control_has_rounds_with_several_winners(self) -> None:
-        for _ in range(5):  # a run ends at the first one that shows a race; the control races in nearly every round
-            code, (summary,) = self.local("--participants", "3", "--rounds", "20", "--mode", "check-then-create")
-            if summary["multi_winner"]:
-                break
-        self.assertEqual(1, code)
-        self.assertGreater(summary["multi_winner"], 0)
+    def test_check_then_create_mode_runs_and_a_single_participant_cannot_race_itself(self) -> None:
+        code, (summary,) = self.local("--participants", "1", "--rounds", "5", "--mode", "check-then-create")
+        self.assertEqual((0, 5, 0), (code, summary["rounds"], summary["failed_rounds"]))
 
     def test_visibility_run_on_a_local_filesystem_has_no_wrong_answer(self) -> None:
         code, (summary,) = self.local("--participants", "2", "--experiment", "visible", "--rounds", "3", "--delays", "0,1,10")
