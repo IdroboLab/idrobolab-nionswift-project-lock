@@ -1,7 +1,7 @@
 """Tests of the wrappers in a headless Swift (nion.swift.test.TestContext).
 
-The launch and switch tests follow the tests that Nion declined with the patch to Swift (Profile_test.py of
-https://github.com/nion-software/nionswift, Nion Software, GPL-3.0-only), with the dialog texts of this plug-in.
+Derived in part from the tests of the lock-file patch to Nion Swift, nion-software/nionswift#2026 (Nion Software,
+GPL-3.0-only). The launch and switch tests follow its Profile_test.py, with the dialog texts of this plug-in.
 """
 
 # standard libraries

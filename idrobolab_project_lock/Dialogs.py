@@ -1,8 +1,8 @@
 """The dialogs that tell the user a project's lock file exists, and the take-over that follows.
 
+Derived in part from the lock-file patch to Nion Swift, nion-software/nionswift#2026 (Nion Software, GPL-3.0-only).
 The texts of the "Project In Use" and "Open Project Anyway?" dialogs, and the order in which the dialogs and the
-project switch complete, come from the patch to Nion Swift (https://github.com/nion-software/nionswift, Nion Software,
-GPL-3.0-only) that Nion declined, written for this plug-in's lock file.
+project switch complete, come from it.
 
 A label in auto-text mode decides from its first line only whether the whole message is rich text. So the first line of
 each message is fixed text, and every field of the lock file, which another user wrote, is cleaned before it is shown.

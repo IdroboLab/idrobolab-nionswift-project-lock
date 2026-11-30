@@ -25,6 +25,11 @@ visible   (two participants: 0 = A, 1 = B) One reused path, one delay d per roun
 rounds with several winners wherever `O_EXCL` shows none.
 
 `analyze` exits 0 when no round failed, 1 otherwise (and for the positive control that is the expected result).
+
+Manual step, once per shared project directory (the experiments above run as one user): user A creates a lock file there
+(`lock_race.py run` leaves `atomic-0.lock`, or `touch X.nsproj.lock`); user B, logged in on another node, tries
+`rm` of it and records the result, removed or permission denied. It says whether a user can clear another user's
+stale lock by hand, which decides whether "Open Anyway" can take over a lock of someone else.
 """
 
 import argparse

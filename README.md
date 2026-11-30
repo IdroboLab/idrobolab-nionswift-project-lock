@@ -7,9 +7,9 @@ instances writing one project can lose data. This plug-in writes a small lock fi
 project is opened, warns before a project that has a lock file is opened a second time, names the user, host and
 process that hold it, and offers to take the lock over after a crash.
 
-Nion declined to put this into Swift itself (nion-software/nionswift#2026) and suggested a plug-in. It is built from
-the patch that was declined: same lock file, same dialogs, installed by wrapping Swift's project open and close when
-the plug-in loads.
+Nion did not take this into Swift itself (nion-software/nionswift#2026). The plug-in is built from the patch that was
+proposed there: same lock file, same dialogs, installed by wrapping Swift's project open and close when the plug-in
+loads.
 
 ## Install
 
@@ -47,8 +47,10 @@ Uninstall with `uv pip uninstall -p <venv> idrobolab-nionswift-project-lock`.
   **Open Anyway** asks once more, then takes the lock over.
 - Inside a Slurm job the lock records the job's expected end (`SLURM_JOB_END_TIME`, or `squeue -o %e`). When the
   holder's job is no longer running, **Project Lock Expired** offers a one-click take-over (**Open**). The job's state
-  is asked of Slurm (`squeue -h -j <id> -o %T`) when the lock and the opening instance are on the same cluster; if
-  Slurm cannot be asked, the lock expires only 5 minutes after the recorded end. Outside Slurm a lock never expires.
+  is asked of Slurm (`squeue -h -j <id> -o %T`) when the lock and the opening instance are on the same cluster. A job
+  that Slurm no longer knows counts as over only in the lock of the user who opens the project, because Slurm's
+  `PrivateData` can hide the live job of another user in the same way. If Slurm cannot be asked, the lock expires only
+  5 minutes after the recorded end. Outside Slurm a lock never expires.
 - The lock is advisory. If it cannot be created (read-only directory, full disk) the project opens without one and
   the `loader` logger gets a warning.
 - Not locked: memory projects and legacy `.nslib` folder libraries.
@@ -79,19 +81,16 @@ Every new minor series of nionswift is tested before it is declared supported.
 
 ## Development
 
-```
-uv venv -p 3.13 .venv
-uv pip install -p .venv -e . -r test-requirements.txt
-.venv/bin/python -m pytest
-.venv/bin/python -m mypy
-```
-
-The tests run headless on `nion.swift.test.TestContext`. `tools/lock_race.py` is the race test of the lock file's
-create across processes and hosts (`python tools/lock_race.py --help`); `tools/widen_bound.py` is what the weekly
-`compat.yml` run uses to widen the nionswift range. See `CONTRIBUTING.md`.
+The tests run headless on `nion.swift.test.TestContext`; how to run them, how releases work and what the workflows do
+is in [CONTRIBUTING.md](CONTRIBUTING.md). `tools/lock_race.py` is the race test of the lock file's create across
+processes and hosts (`python tools/lock_race.py --help`); `tools/widen_bound.py` is what the weekly `compat.yml` run
+uses to widen the nionswift range.
 
 ## License
 
-GPL-3.0-only (see `LICENSE`), the license of Nion Swift. The dialog texts, the order in which the dialogs complete and
-the structure of the launch and switch tests come from the patch to Nion Swift (https://github.com/nion-software/nionswift,
-Nion Software, GPL-3.0-only) that Nion declined; the notice is kept in the modules concerned.
+Copyright (C) 2026 IdroboLab contributors. GPL-3.0-only, the license of Nion Swift (see `LICENSE`).
+
+Parts are derived from the lock-file patch to Nion Swift (nion-software/nionswift#2026; Nion Software, GPL-3.0-only),
+and the two modules concerned carry Nion's notice: the dialog texts and the order in which the dialogs and the project
+switch complete, in `idrobolab_project_lock/Dialogs.py`, and the structure of the launch and switch tests, in
+`idrobolab_project_lock/test/Patches_test.py`.
