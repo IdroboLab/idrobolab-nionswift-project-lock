@@ -159,7 +159,7 @@ class TestReadHolderClass(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "no named pipes")
     def test_lock_that_is_a_named_pipe_is_an_unknown_holder_and_does_not_block(self) -> None:
-        os.mkfifo(self.lock_path)  # a read that waits for a writer would hang the test
+        getattr(os, "mkfifo")(self.lock_path)  # a read that waits for a writer would hang the test; getattr: no mkfifo in the Windows stubs
         self.assertEqual(ProjectLock.LockHolder(b""), ProjectLock.read_holder(self.lock_path))
 
 
