@@ -21,6 +21,7 @@ import os
 import pathlib
 import re
 import socket
+import stat
 import subprocess
 import time
 import typing
@@ -110,12 +111,20 @@ def parse_holder(raw: bytes) -> LockHolder | None:
 
 
 def _read_bytes(lock_path: pathlib.Path) -> bytes | None:
-    """The first MAX_LOCK_BYTES + 1 bytes of the lock file; None when it does not exist, empty when it cannot be read."""
+    """The first MAX_LOCK_BYTES + 1 bytes of the lock file; None when it does not exist, empty when it cannot be read.
+
+    A file that is not a regular file (a FIFO, a device) cannot be a lock this plug-in wrote and could block the read:
+    it is opened without blocking, not read, and counts as empty.
+    """
     try:
-        with open(lock_path, "rb") as f:
-            return f.read(MAX_LOCK_BYTES + 1)
+        fd = os.open(lock_path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
     except FileNotFoundError:
         return None
+    except OSError:
+        return b""
+    try:
+        with os.fdopen(fd, "rb") as f:
+            return f.read(MAX_LOCK_BYTES + 1) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
     except OSError:
         return b""
 
@@ -161,6 +170,13 @@ class ProjectLockedError(Exception):
         self.project_reference = project_reference
 
 
+def _get_user() -> str | None:
+    try:
+        return getpass.getuser()
+    except (OSError, KeyError):
+        return None
+
+
 def _slurm_job_id() -> str | None:
     job_id = os.environ.get("SLURM_JOB_ID", "")
     return job_id if is_digits(job_id) else None
@@ -194,18 +210,24 @@ def _lease_until(job_id: str) -> str | None:
 
 
 def _make_contents() -> bytes:
-    try:
-        user = getpass.getuser()
-    except (OSError, KeyError):
-        user = "unknown"
-    contents: dict[str, typing.Any] = {"user": user, "host": socket.gethostname(), "pid": os.getpid(),
+    contents: dict[str, typing.Any] = {"user": _get_user() or "unknown", "host": socket.gethostname(), "pid": os.getpid(),
                                        "time": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "lease_until": None}
     job_id = _slurm_job_id()
     if job_id:
         contents["lease_until"] = _lease_until(job_id)
         contents["slurm_job_id"] = job_id
-        contents["slurm_cluster"] = os.environ.get("SLURM_CLUSTER_NAME", "")
+        cluster = os.environ.get("SLURM_CLUSTER_NAME", "")
+        if cluster:
+            contents["slurm_cluster"] = cluster
     return json.dumps(contents).encode("utf-8")
+
+
+def _locked(lock_path: pathlib.Path, project_reference: Profile.ProjectReference) -> ProjectLockedError:
+    return ProjectLockedError(lock_path, read_holder(lock_path) or LockHolder(b""), project_reference)
+
+
+def _not_created(lock_path: pathlib.Path, error: OSError) -> None:
+    logging.getLogger("loader").warning(f"Project lock not created {lock_path} ({error})")
 
 
 class ProjectLock:
@@ -222,23 +244,25 @@ class ProjectLock:
         Raises ProjectLockedError if the lock file exists. Any other failure (a read-only directory, a full disk) is
         logged and returns None: the project then opens without a lock.
         """
+        if os.path.lexists(lock_path):  # not building the contents (which may ask squeue) for a lock that is there; O_EXCL stays the authority
+            raise _locked(lock_path, project_reference)
         contents = _make_contents()
         try:
             fd = _retry_once(lambda: os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
         except FileExistsError:
-            raise ProjectLockedError(lock_path, read_holder(lock_path) or LockHolder(b""), project_reference)
+            raise _locked(lock_path, project_reference) from None
         except OSError as e:
-            logging.getLogger("loader").warning(f"Project lock not created {lock_path} ({e})")
+            _not_created(lock_path, e)
             return None
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(contents)
         except OSError as e:
-            logging.getLogger("loader").warning(f"Project lock not created {lock_path} ({e})")
             try:
                 lock_path.unlink()
             except OSError:
                 pass
+            _not_created(lock_path, e)
             return None
         return cls(lock_path, contents)
 
@@ -287,8 +311,8 @@ def _ask_slurm(holder: LockHolder) -> LockStatus | None:
     if done is None:
         return None
     if done.returncode != 0:
-        # Slurm forgets a finished job after MinJobAge
-        return LockStatus(True, "purged") if "Invalid job id specified" in done.stderr else None
+        # Slurm forgets a finished job after MinJobAge. PrivateData can hide the live job of another user in the same way.
+        return LockStatus(True, "purged") if "Invalid job id specified" in done.stderr and holder.user == _get_user() else None
     states = [line.strip() for line in done.stdout.splitlines() if line.strip()]
     if done.stderr.strip() or not states or not all(_STATE_PATTERN.fullmatch(state) for state in states):
         return None
@@ -300,7 +324,8 @@ def check_holder(holder: LockHolder) -> LockStatus:
 
     1. The holder's job is asked for its state (same cluster, squeue runnable, a state token printed): a job in a dead
        state means expired, any other state means live, whatever the lease says.
-    2. Slurm answering "Invalid job id specified" for it means the job is over and forgotten: expired.
+    2. Slurm answering "Invalid job id specified" for it means the job is over and forgotten: expired, but only when
+       the lock is this user's own. With PrivateData, Slurm gives the same answer for another user's live job.
     3. Otherwise, when Slurm gave no answer: expired only if the lease ended more than EXPIRY_GRACE ago. A lock without a lease never expires.
     """
     status = _ask_slurm(holder)

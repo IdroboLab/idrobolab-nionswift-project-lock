@@ -149,7 +149,7 @@ class TestMessageClass(DialogTestCase):
         self.assertIn("Choose Open to take over the lock.", lines)
         self.assertEqual(["/projects/P.nsproj", "(IdroboLab project-lock plug-in)"], lines[-2:])
         self.assertNotIn("squeue", message)
-        purged = self.message(SLURM_LOCK, ProjectLock_test.done("", 1, "slurm_load_jobs error: Invalid job id specified"))
+        purged = self.message(ProjectLock_test.OWN_SLURM_LOCK, ProjectLock_test.done("", 1, "slurm_load_jobs error: Invalid job id specified"))
         self.assertIn("Its Slurm job 123 is no longer running (no longer known to Slurm).", purged)
         lease = ProjectLock_test.iso(-datetime.timedelta(hours=1))
         unasked = self.message({**SLURM_LOCK, "slurm_cluster": "other", "lease_until": lease})

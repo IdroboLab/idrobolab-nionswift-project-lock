@@ -1,6 +1,7 @@
 # standard libraries
 import datetime
 import errno
+import getpass
 import json
 import logging
 import os
@@ -20,6 +21,7 @@ from idrobolab_project_lock import ProjectLock
 NOW = datetime.datetime.now(datetime.timezone.utc)
 FOREIGN = {"user": "other", "host": "elsewhere", "pid": 1, "time": "2026-01-02T03:04:05+00:00", "lease_until": None}
 SLURM_LOCK = {**FOREIGN, "slurm_job_id": "123", "slurm_cluster": "perlmutter"}
+OWN_SLURM_LOCK = {**SLURM_LOCK, "user": getpass.getuser()}
 
 
 def holder_of(contents: typing.Mapping[str, typing.Any]) -> ProjectLock.LockHolder:
@@ -139,8 +141,18 @@ class TestReadHolderClass(unittest.TestCase):
 
     def test_unreadable_lock_is_an_unknown_holder(self) -> None:
         self.lock_path.write_text(json.dumps(FOREIGN), "utf-8")
-        with unittest.mock.patch("builtins.open", side_effect=PermissionError):
+        with unittest.mock.patch("os.open", side_effect=PermissionError):
             self.assertEqual(ProjectLock.LockHolder(b""), ProjectLock.read_holder(self.lock_path))
+
+    def test_lock_that_fails_while_being_read_is_an_unknown_holder(self) -> None:
+        self.lock_path.write_text(json.dumps(FOREIGN), "utf-8")
+        with unittest.mock.patch("os.fstat", side_effect=OSError(errno.EIO, "io")):
+            self.assertEqual(ProjectLock.LockHolder(b""), ProjectLock.read_holder(self.lock_path))
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "no named pipes")
+    def test_lock_that_is_a_named_pipe_is_an_unknown_holder_and_does_not_block(self) -> None:
+        os.mkfifo(self.lock_path)  # a read that waits for a writer would hang the test
+        self.assertEqual(ProjectLock.LockHolder(b""), ProjectLock.read_holder(self.lock_path))
 
 
 class TestAcquireClass(SlurmTestCase):
@@ -178,6 +190,13 @@ class TestAcquireClass(SlurmTestCase):
         self.assertIs(self.reference, error.project_reference)
         self.assertEqual(f"Project is locked by another instance ({self.lock_path.name})", str(error))
         self.assertEqual(FOREIGN, json.loads(self.lock_path.read_text("utf-8")))
+
+    def test_existing_lock_is_found_without_asking_slurm_for_a_lease(self) -> None:
+        os.environ.update({"SLURM_JOB_ID": "123", "SLURM_CLUSTER_NAME": "perlmutter"})
+        self.lock_path.write_text(json.dumps(FOREIGN), "utf-8")
+        with unittest.mock.patch("subprocess.run") as run, self.assertRaises(ProjectLock.ProjectLockedError):
+            ProjectLock.ProjectLock.acquire(self.lock_path, self.reference)
+        run.assert_not_called()
 
     def test_user_is_unknown_when_the_user_name_is_unavailable(self) -> None:
         with unittest.mock.patch("getpass.getuser", side_effect=KeyError("getpwuid(): uid not found")):
@@ -231,11 +250,21 @@ class TestAcquireClass(SlurmTestCase):
                 self.sleep.assert_called_once_with(ProjectLock.RETRY_DELAY)
                 lock.release()
 
-    def test_lock_that_exists_on_the_retry_is_a_live_lock(self) -> None:
-        self.lock_path.write_text(json.dumps(FOREIGN), "utf-8")
-        with unittest.mock.patch("os.open", side_effect=[PermissionError(errno.EACCES, "denied"), FileExistsError()]):
-            with self.assertRaises(ProjectLock.ProjectLockedError):
+    def test_lock_created_by_another_instance_during_the_create_is_a_live_lock(self) -> None:
+        real_open = os.open
+        creates: list[BaseException] = [PermissionError(errno.EACCES, "denied"), FileExistsError()]
+
+        def open_(path: typing.Any, flags: int, *args: typing.Any) -> int:
+            if flags & os.O_EXCL:
+                raise creates.pop(0)
+            return real_open(path, flags, *args)
+
+        self.lock_path.write_text(json.dumps(FOREIGN), "utf-8")  # written after the check for it, as acquire sees it
+        with unittest.mock.patch("os.path.lexists", return_value=False), unittest.mock.patch("os.open", open_):
+            with self.assertRaises(ProjectLock.ProjectLockedError) as context:
                 ProjectLock.ProjectLock.acquire(self.lock_path, self.reference)
+        self.assertEqual("other", context.exception.owner.user)
+        self.assertTrue(context.exception.__suppress_context__)
 
     def test_other_create_errors_are_not_retried_and_open_without_lock(self) -> None:
         for error in (OSError(errno.ENOSPC, "no space"), OSError(errno.EIO, "io")):
@@ -261,6 +290,14 @@ class TestAcquireClass(SlurmTestCase):
             self.assertIsNone(ProjectLock.ProjectLock.acquire(self.lock_path, self.reference))
         self.assertFalse(self.lock_path.exists())
         self.assertIn("Project lock not created", logs.output[0])
+
+    def test_failing_write_whose_cleanup_also_fails_opens_without_lock(self) -> None:
+        def failing_fdopen(fd: int, *args: typing.Any, **kwargs: typing.Any) -> typing.NoReturn:
+            os.close(fd)
+            raise OSError(errno.EIO, "io")
+
+        with unittest.mock.patch("os.fdopen", failing_fdopen), unittest.mock.patch.object(pathlib.Path, "unlink", side_effect=PermissionError), self.assertLogs("loader", logging.WARNING):
+            self.assertIsNone(ProjectLock.ProjectLock.acquire(self.lock_path, self.reference))
 
     def test_failing_close_after_the_write_leaves_no_lock(self) -> None:
         real_fdopen = os.fdopen
@@ -303,6 +340,13 @@ class TestAcquireClass(SlurmTestCase):
         run.assert_not_called()
         assert lock
         self.assertEqual({"user", "host", "pid", "time", "lease_until"}, set(self.read()))
+
+    def test_empty_cluster_name_inside_a_job_is_left_out(self) -> None:
+        os.environ.update({"SLURM_JOB_ID": "123", "SLURM_CLUSTER_NAME": "", "SLURM_JOB_END_TIME": "1893456000"})
+        lock = ProjectLock.ProjectLock.acquire(self.lock_path, self.reference)
+        assert lock
+        self.assertNotIn("slurm_cluster", self.read())
+        self.assertEqual("123", self.read()["slurm_job_id"])
 
     def test_lease_falls_back_to_squeue_with_epoch_format(self) -> None:
         os.environ.update({"SLURM_JOB_ID": "123", "SLURM_CLUSTER_NAME": "perlmutter"})
@@ -431,9 +475,21 @@ class TestCheckHolderClass(SlurmTestCase):
         self.assertEqual(ProjectLock.LockStatus(True, "slurm", "COMPLETED,FAILED"), self.check(SLURM_LOCK, done("COMPLETED\nFAILED\nCOMPLETED\n"))[0])
         self.assertEqual(ProjectLock.LockStatus(False, "slurm", "COMPLETED,RUNNING"), self.check(SLURM_LOCK, done("COMPLETED\nRUNNING\n"))[0])
 
-    def test_purged_job_means_expired(self) -> None:
-        status, _ = self.check(SLURM_LOCK, done("", 1, "slurm_load_jobs error: Invalid job id specified"))
+    def test_purged_job_of_this_user_means_expired(self) -> None:
+        status, _ = self.check(OWN_SLURM_LOCK, done("", 1, "slurm_load_jobs error: Invalid job id specified"))
         self.assertEqual(ProjectLock.LockStatus(True, "purged"), status)
+
+    def test_unknown_job_of_another_user_is_not_purged_because_private_data_hides_live_jobs(self) -> None:
+        invalid = done("", 1, "slurm_load_jobs error: Invalid job id specified")
+        for contents in (SLURM_LOCK, {k: v for k, v in OWN_SLURM_LOCK.items() if k != "user"}):
+            with self.subTest(contents=contents):
+                self.assertEqual(ProjectLock.LockStatus(False), self.check(contents, invalid)[0])
+        old = iso(-datetime.timedelta(hours=1))
+        self.assertEqual(ProjectLock.LockStatus(True, "lease"), self.check({**SLURM_LOCK, "lease_until": old}, invalid)[0])
+
+    def test_job_of_a_user_that_cannot_be_named_is_not_purged(self) -> None:
+        with unittest.mock.patch("getpass.getuser", side_effect=KeyError("getpwuid(): uid not found")):
+            self.assertEqual(ProjectLock.LockStatus(False), self.check({**SLURM_LOCK, "user": "unknown"}, done("", 1, "Invalid job id specified"))[0])
 
     def test_slurm_that_does_not_answer_falls_to_the_lease(self) -> None:
         old, recent, future = iso(-datetime.timedelta(minutes=6)), iso(-datetime.timedelta(minutes=4)), iso(datetime.timedelta(hours=1))
