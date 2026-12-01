@@ -321,7 +321,8 @@ def _ask_slurm(holder: LockHolder) -> LockStatus | None:
     cluster = os.environ.get("SLURM_CLUSTER_NAME", "")
     if not (holder.slurm_job_id and holder.slurm_cluster and holder.slurm_cluster == cluster):
         return None
-    done = _run_squeue(["-j", holder.slurm_job_id, "-o", "%T"])
+    # without -t all, squeue prints nothing for a job that has ended and that Slurm has not yet purged
+    done = _run_squeue(["-t", "all", "-j", holder.slurm_job_id, "-o", "%T"])
     if done is None:
         return None
     if done.returncode != 0:

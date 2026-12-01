@@ -48,7 +48,7 @@ Uninstall with `uv pip uninstall -p <venv> idrobolab-nionswift-project-lock`.
   **Open Anyway** asks once more, then takes the lock over.
 - Inside a Slurm job the lock records the job's expected end (`SLURM_JOB_END_TIME`, or `squeue -o %e`). When the
   holder's job is no longer running, **Project Lock Expired** offers a one-click take-over (**Open**). The job's state
-  is asked of Slurm (`squeue -h -j <id> -o %T`) when the lock and the opening instance are on the same cluster. A job
+  is asked of Slurm (`squeue -h -t all -j <id> -o %T`) when the lock and the opening instance are on the same cluster. A job
   that Slurm no longer knows counts as over only in the lock of the user who opens the project, because Slurm's
   `PrivateData` can hide the live job of another user in the same way. If Slurm cannot be asked, the lock expires only
   5 minutes after the recorded end. Outside Slurm a lock never expires.
