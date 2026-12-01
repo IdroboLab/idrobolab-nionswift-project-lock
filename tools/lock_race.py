@@ -19,12 +19,18 @@ atomic    Each round uses a fresh path. All participants try to create it at the
           a random time in [0, --dt-ms]); exactly one must win, and the file must name the winner.
 visible   (two participants: 0 = A, 1 = B) One reused path, one delay d per round, cycling through --delays. A creates
           the path; B tries `O_EXCL` d later and must be told it exists. Then A removes the path; B tries d later
-          and must succeed. An answer counts only if B started after A's call returned (by the wall clock).
+          and must succeed; A's own calls must succeed too. Both participants remove the path at the end of each
+          round (the clean-up). An answer counts only if B's call started after A's call returned and returned
+          before A's next call (its remove, or its clean-up) started, and if B's call before it (its create earlier
+          in the round, or its clean-up of the round before) returned before A's call started, all by the wall clock
+          with --skew-ms allowed for the clocks of two nodes. A filesystem stall that breaks this order lets one
+          participant act on the other's file; such steps are reported as off the timetable, not compared.
 
 --mode check-then-create replaces the atomic create by "if not exists, create": the positive control, which must show
 rounds with several winners wherever `O_EXCL` shows none.
 
-`analyze` exits 0 when no round failed, 1 otherwise (and for the positive control that is the expected result).
+`analyze` exits 0 when no round failed, 1 otherwise (and for the positive control that is the expected result); it
+also exits 1 when the visible experiment compared no step at all.
 
 Manual step, once per shared project directory (the experiments above run as one user): user A creates a lock file there
 (`lock_race.py run` leaves `atomic-0.lock`, or `touch X.nsproj.lock`); user B, logged in on another node, tries
@@ -115,8 +121,10 @@ def run_visible(args: argparse.Namespace, records: list[dict[str, typing.Any]]) 
             else:
                 answer = create_exclusive(path, "B")
             records.append({"experiment": "visible", "phase": phase, "round": r, "id": args.id, "delay_ms": d * 1000, "answer": answer, "t0": t0, "t1": time.time(), "late": late})
-        wait_until(t_clean)
-        remove(path)  # what B created, or A's after a stale answer; both try
+        late = wait_until(t_clean)
+        t0 = time.time()
+        answer = remove(path)  # what B created, or A's after a stale answer; both try
+        records.append({"experiment": "visible", "phase": "clean", "round": r, "id": args.id, "delay_ms": d * 1000, "answer": answer, "t0": t0, "t1": time.time(), "late": late})
         base = t_clean + GUARD
 
 
@@ -160,28 +168,33 @@ def analyze_atomic(directory: pathlib.Path, participants: int, max_late_ms: floa
             "content_does_not_name_winner": wrong_content, "incomplete_rounds": incomplete, "rounds_with_late_participant": late_rounds, "first_failed_rounds": failures[:10]}
 
 
-def analyze_visible(directory: pathlib.Path) -> dict[str, typing.Any]:
-    steps: dict[tuple[int, str], dict[int, dict[str, typing.Any]]] = dict()
-    for record in load(directory, "visible"):
-        steps.setdefault((record["round"], record["phase"]), dict())[record["id"]] = record
+def analyze_visible(directory: pathlib.Path, skew_ms: float) -> dict[str, typing.Any]:
+    calls = {(record["id"], record["round"], record["phase"]): record for record in load(directory, "visible")}
+    skew = skew_ms / 1000
     wrong: list[dict[str, typing.Any]] = list()
-    ambiguous = checked = a_failed = 0
-    for (r, phase), pair in sorted(steps.items()):
-        if len(pair) != 2:
+    ambiguous = checked = off_timetable = 0
+    for r, phase in sorted({(r, phase) for _, r, phase in calls if phase != "clean"}):
+        a, b = calls.get((0, r, phase)), calls.get((1, r, phase))
+        if a is None or b is None:
             continue
-        a, b = pair[0], pair[1]
-        if a["answer"] not in ("created", "removed"):  # A's own step failed: nothing to compare
-            a_failed += 1
+        r_before, phase_before = (r, "create") if phase == "unlink" else (r - 1, "clean")
+        b_before = calls.get((1, r_before, phase_before))
+        a_next = calls.get((0, r, "unlink" if phase == "create" else "clean"))
+        b_before_overlaps = r_before >= 0 and (b_before is None or b_before["t1"] + skew > a["t0"])  # it may have acted on A's file
+        if b_before_overlaps or a_next is None or b["t1"] + skew > a_next["t0"]:  # B's call may have seen A's next one
+            off_timetable += 1
             continue
-        if b["t0"] < a["t1"]:  # B asked before A's call returned: either answer is right
+        if b["t0"] < a["t1"] + skew:  # B asked before A's call returned: either may have acted first
             ambiguous += 1
             continue
         checked += 1
-        expected = "exists" if phase == "create" else "created"
-        if b["answer"] != expected:
-            wrong.append({"round": r, "phase": phase, "delay_ms": b["delay_ms"], "answer": b["answer"], "seconds_after_a": b["t0"] - a["t1"]})
+        expected = {"A": "created", "B": "exists"} if phase == "create" else {"A": "removed", "B": "created"}
+        for participant, call in (("A", a), ("B", b)):
+            if call["answer"] != expected[participant]:
+                wrong.append({"round": r, "phase": phase, "participant": participant, "delay_ms": b["delay_ms"], "answer": call["answer"], "seconds_after_a": b["t0"] - a["t1"]})
     delays = sorted({int(w["delay_ms"]) for w in wrong})
-    return {"experiment": "visible", "steps_checked": checked, "steps_ambiguous": ambiguous, "steps_where_a_failed": a_failed, "wrong_answers": len(wrong), "delays_ms_with_a_wrong_answer": delays,
+    return {"experiment": "visible", "steps_checked": checked, "steps_ambiguous": ambiguous, "steps_off_timetable": off_timetable,
+            "wrong_answers": len(wrong), "delays_ms_with_a_wrong_answer": delays,
             "longest_delay_ms_with_a_wrong_answer": delays[-1] if delays else None, "first_wrong_answers": wrong[:10]}
 
 
@@ -190,10 +203,10 @@ def analyze(args: argparse.Namespace) -> int:
     if list(args.dir.glob("results-atomic-*.jsonl")):
         summaries.append(analyze_atomic(args.dir, args.participants, args.max_late_ms))
     if list(args.dir.glob("results-visible-*.jsonl")):
-        summaries.append(analyze_visible(args.dir))
+        summaries.append(analyze_visible(args.dir, args.skew_ms))
     for summary in summaries:
         print(json.dumps(summary))
-    failed = sum(s.get("failed_rounds", 0) + s.get("wrong_answers", 0) for s in summaries)
+    failed = sum(s.get("failed_rounds", 0) + s.get("wrong_answers", 0) + (s.get("steps_checked") == 0) for s in summaries)
     return 1 if failed else 0
 
 
@@ -225,6 +238,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--start-in", type=float, default=2, help="local: seconds from now to round 0")
     parser.add_argument("--seed", default="0")
     parser.add_argument("--max-late-ms", type=float, default=5, help="analyze: a participant later than this at the barrier is counted")
+    parser.add_argument("--skew-ms", type=float, default=1, help="analyze, visible: clock offset allowed between two nodes")
     args = parser.parse_args(argv)
     args.delays_ms = [float(d) for d in args.delays.split(",")]
     if args.command == "run" and args.start <= 0:
