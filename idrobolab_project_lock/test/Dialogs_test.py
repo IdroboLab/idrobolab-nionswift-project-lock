@@ -172,6 +172,18 @@ class TestShowLockDialogClass(DialogTestCase):
         self.assertFalse(self.lock_path.exists())
         self.assertEqual(0, self.app.prevent_close_count)
 
+    def test_both_questions_fit_lines_to_the_dialog_width(self) -> None:
+        self.reference.path = pathlib.Path("/global/cfs/cdirs/project/some-user/a-long-directory-name/sample.nsproj")
+        self.show(SLURM_LOCK)
+        first = self.app.dialogs[0][1]
+        self.app.answer(True)
+        second = self.app.dialogs[0][1]
+        for message in (first, second):
+            with self.subTest(message=message):
+                self.assertTrue(all(len(line) <= ProjectLock.OK_CANCEL_DIALOG_CHARS for line in message.split("\n")))
+        self.assertIn(str(self.reference.path), first.replace("\n", ""))
+        self.assertTrue(first.startswith("This project is in use. Opening it in two places at once\ncan lose data.\n\nLock held by"))
+
     def test_cancel_at_either_question_calls_the_completion_and_leaves_the_lock(self) -> None:
         for answers in ((False,), (True, False)):
             with self.subTest(answers=answers):
@@ -256,12 +268,20 @@ class TestShowLockDialogClass(DialogTestCase):
         self.assertEqual(["enter", "dialog Project In Use", "dialog Open Project Anyway?", "switch", "exit"], self.app.calls)
 
     def test_lock_that_cannot_be_removed_shows_the_error_and_does_not_switch(self) -> None:
+        directory = self.lock_path.parent / ("d" * 60)  # a path longer than a dialog line
+        directory.mkdir()
+        self.lock_path = directory / "P.nsproj.lock"
         completion = unittest.mock.Mock()
         self.show(FOREIGN, completion)
         self.app.answer(True)
         with unittest.mock.patch.object(pathlib.Path, "unlink", side_effect=PermissionError("denied")):
             self.app.answer(True)
         self.assertNotIn("switch", self.app.calls)
-        self.error_dialog.assert_called_once_with(self.app, "Error Opening Project", f"Unable to open project.\n{self.lock_path}", completion_fn=completion)
+        self.error_dialog.assert_called_once()
+        self.assertEqual((self.app, "Error Opening Project"), self.error_dialog.call_args.args[:2])
+        self.assertEqual(completion, self.error_dialog.call_args.kwargs["completion_fn"])
+        message = self.error_dialog.call_args.args[2]
+        self.assertEqual(f"Unable to open project.{self.lock_path}", message.replace("\n", ""))
+        self.assertTrue(all(len(line) <= ProjectLock.OK_DIALOG_CHARS for line in message.split("\n")))
         self.assertEqual("exit", self.app.calls[-1])
         self.assertEqual(FOREIGN, json.loads(self.lock_path.read_text("utf-8")))

@@ -18,6 +18,7 @@ from nion.swift.test import TestContext
 from nion.utils import Registry
 
 from idrobolab_project_lock import Patches
+from idrobolab_project_lock import ProjectLock
 from idrobolab_project_lock.test import Patches_test
 from nionswift_plugin.idrobolab_project_lock_ui import ProjectLockExtension
 
@@ -124,7 +125,10 @@ class TestExtensionClass(unittest.TestCase):
         self.addCleanup(extension.close)
         Registry.register_component(application, {"application"})
         self.addCleanup(Registry.unregister_component, application)
-        self.assertEqual(["Project lock plug-in inactive.", "", failure], application.show_ok_dialog.call_args.args[1].split("\n")[:3])
+        message = application.show_ok_dialog.call_args.args[1]
+        self.assertEqual(["Project lock plug-in inactive.", ""], message.split("\n")[:2])
+        self.assertIn(failure, " ".join(message.split("\n")))
+        self.assertTrue(all(len(line) <= ProjectLock.OK_DIALOG_CHARS for line in message.split("\n")))
 
     def test_notice_shows_at_once_for_a_window_that_is_already_open(self) -> None:
         application = FakeApplication()

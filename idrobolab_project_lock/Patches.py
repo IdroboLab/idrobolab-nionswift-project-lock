@@ -198,7 +198,7 @@ class InactiveNotice:
         # the failure on a later line keeps `<` and `&` (a version range reads "<16.19")
         message = "\n".join([_("Project lock plug-in inactive.") + "\n", ProjectLock.clean(self.__failure, None, markup=True),
                              _("A project that another instance has open is not detected. Details are in the log.")])
-        application.show_ok_dialog(_("Project Lock Plug-in Inactive"), message)
+        application.show_ok_dialog(_("Project Lock Plug-in Inactive"), ProjectLock.wrap(message, ProjectLock.OK_DIALOG_CHARS))
 
     def __release_handler(self) -> None:
         application, self.__application = self.__application, None

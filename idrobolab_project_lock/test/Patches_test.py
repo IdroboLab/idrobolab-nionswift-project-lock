@@ -215,8 +215,8 @@ class TestProjectLockClass(PatchedSwiftTestCase):
                 self.assertEqual("Project In Use", app.show_ok_cancel_dialog.call_args.args[0])  # type: ignore[attr-defined]
                 self.assertEqual("Open Anyway", app.show_ok_cancel_dialog.call_args.kwargs["ok_text"])  # type: ignore[attr-defined]
                 message = app.show_ok_cancel_dialog.call_args.args[1]  # type: ignore[attr-defined]
-                self.assertIn("other@elsewhere (pid 1) since 2026-01-02T03:04:05+00:00.", message)
-                self.assertIn(str(index_path), message)
+                self.assertIn("other@elsewhere (pid 1) since 2026-01-02T03:04:05+00:00.", " ".join(message.split("\n")))
+                self.assertIn(str(index_path), message.replace("\n", ""))
                 self.assertTrue(message.endswith("(IdroboLab project-lock plug-in)"))
                 app.show_choose_project_dialog.assert_called_once()  # type: ignore[attr-defined]
                 self.assertEqual("unloaded", project_reference.project_state)
@@ -505,7 +505,7 @@ class TestProjectLockClass(PatchedSwiftTestCase):
                     self.__start(app, profile)
                 self.assertEqual(2, app.show_ok_cancel_dialog.call_count)  # type: ignore[attr-defined]
                 app.show_ok_dialog.assert_called_once()  # type: ignore[attr-defined]
-                self.assertIn(str(lock_path), app.show_ok_dialog.call_args.args[1])  # type: ignore[attr-defined]
+                self.assertIn(str(lock_path), app.show_ok_dialog.call_args.args[1].replace("\n", ""))  # type: ignore[attr-defined]
                 app.show_choose_project_dialog.assert_called_once()  # type: ignore[attr-defined]
                 self.assertEqual("unloaded", project_reference.project_state)
                 self.assertEqual(FOREIGN_LOCK, json.loads(lock_path.read_text("utf-8")))

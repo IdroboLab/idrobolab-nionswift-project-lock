@@ -23,6 +23,7 @@ import re
 import socket
 import stat
 import subprocess
+import textwrap
 import time
 import typing
 
@@ -39,6 +40,10 @@ MAX_FIELD_CHARS = 64
 RETRY_DELAY = 0.1  # seconds before the one retry of a create or unlink that a delete-pending file can fail
 SQUEUE_TIMEOUT = 5.0  # seconds
 EXPIRY_GRACE = datetime.timedelta(minutes=5)  # for clock differences, and for checkers that cannot run squeue
+# characters per dialog line: nionui's dialogs give their message label a fixed width (380 points with OK and Cancel, 300
+# with OK alone) and no word wrap, and clip longer lines; on Qt the 380-point label clipped a line of digits at 66 characters
+OK_CANCEL_DIALOG_CHARS = 56
+OK_DIALOG_CHARS = 44
 
 # job states after which a job never runs again; every other state counts as live.
 DEAD_STATES = frozenset({"BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "TIMEOUT", "REVOKED"})
@@ -57,6 +62,11 @@ def get_lock_path(project_path: pathlib.Path) -> pathlib.Path:
 def clean(value: object, limit: int | None = MAX_FIELD_CHARS, markup: bool = False) -> str:
     """Make text fit for a dialog: no control characters or newlines, no `<` or `&` unless markup, and at most `limit` characters (no limit for None)."""
     return "".join(c for c in str(value) if c.isprintable() and (markup or c not in "<&"))[:limit]
+
+
+def wrap(message: str, width: int) -> str:
+    """Break each line of a dialog message into lines of at most `width` characters, at spaces, or inside a word (a path) longer than that."""
+    return "\n".join(textwrap.fill(line, width, break_on_hyphens=False) for line in message.split("\n"))
 
 
 def is_digits(value: object) -> bool:
