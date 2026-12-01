@@ -172,6 +172,18 @@ class TestShowLockDialogClass(DialogTestCase):
         self.assertFalse(self.lock_path.exists())
         self.assertEqual(0, self.app.prevent_close_count)
 
+    def test_both_questions_fit_lines_to_the_dialog_width(self) -> None:
+        self.reference.path = pathlib.Path("/global/cfs/cdirs/project/some-user/a-long-directory-name/sample.nsproj")
+        self.show(SLURM_LOCK)
+        first = self.app.dialogs[0][1]
+        self.app.answer(True)
+        second = self.app.dialogs[0][1]
+        for message in (first, second):
+            with self.subTest(message=message):
+                self.assertTrue(all(len(line) <= ProjectLock.OK_CANCEL_DIALOG_CHARS for line in message.split("\n")))
+        self.assertIn(str(self.reference.path), first.replace("\n", ""))
+        self.assertTrue(first.startswith("This project is in use. Opening it in two places at once\ncan lose data.\n\nLock held by"))
+
     def test_cancel_at_either_question_calls_the_completion_and_leaves_the_lock(self) -> None:
         for answers in ((False,), (True, False)):
             with self.subTest(answers=answers):
@@ -262,6 +274,6 @@ class TestShowLockDialogClass(DialogTestCase):
         with unittest.mock.patch.object(pathlib.Path, "unlink", side_effect=PermissionError("denied")):
             self.app.answer(True)
         self.assertNotIn("switch", self.app.calls)
-        self.error_dialog.assert_called_once_with(self.app, "Error Opening Project", f"Unable to open project.\n{self.lock_path}", completion_fn=completion)
+        self.error_dialog.assert_called_once_with(self.app, "Error Opening Project", ProjectLock.wrap(f"Unable to open project.\n{self.lock_path}", ProjectLock.OK_DIALOG_CHARS), completion_fn=completion)
         self.assertEqual("exit", self.app.calls[-1])
         self.assertEqual(FOREIGN, json.loads(self.lock_path.read_text("utf-8")))

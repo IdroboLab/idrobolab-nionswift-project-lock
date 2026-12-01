@@ -104,7 +104,7 @@ def show_lock_dialog(app: Application.Application, error: ProjectLock.ProjectLoc
             return
         try:
             app.show_ok_cancel_dialog(_("Open Project Anyway?"),
-                                      _("The other instance may still be using this project. Opening it in two places at once can overwrite that instance's changes."),
+                                      ProjectLock.wrap(_("The other instance may still be using this project. Opening it in two places at once can overwrite that instance's changes."), ProjectLock.OK_CANCEL_DIALOG_CHARS),
                                       ok_text=_("Open Anyway"), completion_fn=finish)
         except Exception:
             app._exit_prevent_close_state()
@@ -113,7 +113,7 @@ def show_lock_dialog(app: Application.Application, error: ProjectLock.ProjectLoc
     title, ok_text = (_("Project Lock Expired"), _("Open")) if status.expired else (_("Project In Use"), _("Open Anyway"))
     app._enter_prevent_close_state()
     try:
-        app.show_ok_cancel_dialog(title, make_message(error, status), ok_text=ok_text, completion_fn=handle_first)
+        app.show_ok_cancel_dialog(title, ProjectLock.wrap(make_message(error, status), ProjectLock.OK_CANCEL_DIALOG_CHARS), ok_text=ok_text, completion_fn=handle_first)
     except Exception:
         app._exit_prevent_close_state()
         raise
@@ -129,7 +129,7 @@ def take_over(app: Application.Application, error: ProjectLock.ProjectLockedErro
     try:
         replaced = ProjectLock.clear_lock(error.lock_path, error.owner)
     except OSError:
-        show_error_dialog(app, _("Error Opening Project"), _("Unable to open project.") + f"\n{error.lock_path}", completion_fn=completion_fn)
+        show_error_dialog(app, _("Error Opening Project"), ProjectLock.wrap(_("Unable to open project.") + f"\n{error.lock_path}", ProjectLock.OK_DIALOG_CHARS), completion_fn=completion_fn)
         return
     if replaced is None:
         app.switch_project_reference(error.project_reference)
