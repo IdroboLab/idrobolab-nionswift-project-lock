@@ -268,12 +268,20 @@ class TestShowLockDialogClass(DialogTestCase):
         self.assertEqual(["enter", "dialog Project In Use", "dialog Open Project Anyway?", "switch", "exit"], self.app.calls)
 
     def test_lock_that_cannot_be_removed_shows_the_error_and_does_not_switch(self) -> None:
+        directory = self.lock_path.parent / ("d" * 60)  # a path longer than a dialog line
+        directory.mkdir()
+        self.lock_path = directory / "P.nsproj.lock"
         completion = unittest.mock.Mock()
         self.show(FOREIGN, completion)
         self.app.answer(True)
         with unittest.mock.patch.object(pathlib.Path, "unlink", side_effect=PermissionError("denied")):
             self.app.answer(True)
         self.assertNotIn("switch", self.app.calls)
-        self.error_dialog.assert_called_once_with(self.app, "Error Opening Project", ProjectLock.wrap(f"Unable to open project.\n{self.lock_path}", ProjectLock.OK_DIALOG_CHARS), completion_fn=completion)
+        self.error_dialog.assert_called_once()
+        self.assertEqual((self.app, "Error Opening Project"), self.error_dialog.call_args.args[:2])
+        self.assertEqual(completion, self.error_dialog.call_args.kwargs["completion_fn"])
+        message = self.error_dialog.call_args.args[2]
+        self.assertEqual(f"Unable to open project.{self.lock_path}", message.replace("\n", ""))
+        self.assertTrue(all(len(line) <= ProjectLock.OK_DIALOG_CHARS for line in message.split("\n")))
         self.assertEqual("exit", self.app.calls[-1])
         self.assertEqual(FOREIGN, json.loads(self.lock_path.read_text("utf-8")))

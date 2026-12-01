@@ -95,7 +95,6 @@ class TestLockHolderClass(unittest.TestCase):
         self.assertEqual("3", ProjectLock.clean(3))
         self.assertEqual("a<b&c", ProjectLock.clean("a<b&c\n\x1b", markup=True))
 
-
     def test_wrap_breaks_lines_at_spaces_and_inside_long_words_and_keeps_blank_lines(self) -> None:
         self.assertEqual("ab\n\nab cd\nef", ProjectLock.wrap("ab\n\nab cd ef", 5))
         self.assertEqual("/a/b/\nc/d", ProjectLock.wrap("/a/b/c/d", 5))
