@@ -478,7 +478,7 @@ class TestCheckHolderClass(SlurmTestCase):
             with self.subTest(state=state):
                 status, run = self.check({**SLURM_LOCK, "lease_until": lease}, done(state + "\n"))
                 self.assertEqual(ProjectLock.LockStatus(True, "slurm", state), status)
-                self.assertEqual(["squeue", "-h", "-j", "123", "-o", "%T"], run.call_args.args[0])
+                self.assertEqual(["squeue", "-h", "-t", "all", "-j", "123", "-o", "%T"], run.call_args.args[0])
 
     def test_other_states_mean_live_whatever_the_lease_says(self) -> None:
         lease = iso(-datetime.timedelta(days=1))
